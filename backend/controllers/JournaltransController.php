@@ -998,13 +998,25 @@ class JournaltransController extends Controller
         $return_to_warehouse = $request->post('return_to_warehouse', []);
         $original_warehouse = $request->post('warehouse_id', []);
         $return_to_product = $request->post('return_to_product', []);
+        $has_return_selector = (int)$request->post('has_return_selector', 0);
+        $return_selected = $request->post('return_selected', []);
         $submit_token = $request->post('submit_token');
 
         if ($journal_trans_id && $qty && $trans_type_id && $return_to_warehouse != null) {
             if ($product_id != null && $qty != null) {
+                if ($has_return_selector === 1 && (!is_array($return_selected) || empty($return_selected))) {
+                    \Yii::$app->session->setFlash('error', 'กรุณาเลือกรายการที่ต้องการคืนอย่างน้อย 1 รายการ');
+                    return $this->redirect(['journaltrans/view', 'id' => $journal_trans_id]);
+                }
+
                 $check_has_warehouse = 0;
-                for ($x = 0; $x <= count($return_to_warehouse) - 1; $x++) {
-                    if ($return_to_warehouse[$x] > 0) {
+                foreach ($product_id as $i => $pid) {
+                    if ($has_return_selector === 1 && empty($return_selected[$i])) {
+                        continue;
+                    }
+                    $qtyVal = isset($qty[$i]) ? (float)$qty[$i] : 0;
+                    $whVal = $return_to_warehouse[$i] ?? null;
+                    if ($qtyVal > 0 && !empty($whVal) && (int)$whVal > 0) {
                         $check_has_warehouse += 1;
                     }
                 }
@@ -1039,6 +1051,9 @@ class JournaltransController extends Controller
                             // Aggregate quantities per product to handle duplicate rows in the same request
                             $validating_qtys = [];
                             foreach ($product_id as $i => $pid) {
+                                if ($has_return_selector === 1 && empty($return_selected[$i])) {
+                                    continue;
+                                }
                                 $qtyVal = isset($qty[$i]) ? (float)$qty[$i] : 0;
                                 if ($qtyVal <= 0) {
                                     continue;
@@ -1061,16 +1076,16 @@ class JournaltransController extends Controller
                             foreach ($validating_qtys as $pid => $total_qty_to_return) {
                                 $borrowed_qty = \common\models\JournalTransLine::find()
                                     ->where(['journal_trans_id' => $journal_trans_id, 'product_id' => $pid])
-                                    ->andWhere(['!=', 'status', 300])
+                                    ->andWhere(['or', ['status' => null], ['!=', 'status', 300]])
                                     ->sum('qty') ?: 0;
 
-                                // EXCLUDE CANCELLED RETURNS
+                                // EXCLUDE CANCELLED RETURNS (NULL-safe)
                                 $already_returned_qty = \common\models\JournalTransLine::find()
                                     ->alias('l')
                                     ->innerJoin('journal_trans t', 't.id = l.journal_trans_id')
                                     ->where(['l.journal_trans_ref_id' => $journal_trans_id, 'l.product_id' => $pid])
-                                    ->andWhere(['!=', 'l.status', 300])
-                                    ->andWhere(['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL])
+                                    ->andWhere(['or', ['l.status' => null], ['!=', 'l.status', 300]])
+                                    ->andWhere(['or', ['t.status' => null], ['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL]])
                                     ->sum('l.qty') ?: 0;
 
                                 if (($already_returned_qty + $total_qty_to_return) > $borrowed_qty) {
@@ -1087,8 +1102,12 @@ class JournaltransController extends Controller
                             $model->stock_type_id = 1; // 1 เข้า, 2 ออก
                             $model->trans_ref_id = $journal_trans_id;
 
+                            $returned_total_qty = 0;
                             if ($model->save(false)) {
                                 foreach ($product_id as $i => $pid) {
+                                    if ($has_return_selector === 1 && empty($return_selected[$i])) {
+                                        continue;
+                                    }
                                     $qtyVal = isset($qty[$i]) ? (float)$qty[$i] : 0;
                                     $whVal = $return_to_warehouse[$i] ?? null;
                                     $remarkVal = $remark[$i] ?? '';
@@ -1097,7 +1116,7 @@ class JournaltransController extends Controller
                                     $originalWhVal = $original_warehouse[$i] ?? null;
 
                                     // ข้ามถ้าไม่มี qty หรือ warehouse
-                                    if ($qtyVal <= 0 || empty($whVal)) {
+                                    if ($qtyVal <= 0 || empty($whVal) || (int)$whVal <= 0) {
                                         continue;
                                     }
 
@@ -1110,12 +1129,14 @@ class JournaltransController extends Controller
                                     $model_line->warehouse_id = $whVal;
                                     $model_line->return_to_type = $returnToTypeVal;
                                     $model_line->journal_trans_ref_id = $journal_trans_id;
+                                    $model_line->status = \common\models\JournalTransLine::STATUS_ACTIVE;
 
                                     $cost = \backend\models\Product::findCostAvgPrice($pid);
                                     $model_line->line_price = $cost;
                                     $model_line->cost_price = $cost;
 
                                     if ($model_line->save(false)) {
+                                        $returned_total_qty += $qtyVal;
 
                                         $is_transform = ($trans_type_id == 8 && (!empty($returnToProductVal) || (!empty($remarkVal) && empty($returnToProductVal))));
 
@@ -1169,10 +1190,31 @@ class JournaltransController extends Controller
                                         $model_line->save(false);
                                     }
                                 }
+                                \backend\models\JournalTrans::updateAll(['qty' => $returned_total_qty], ['id' => $model->id]);
                                 $this->calForcomplete($journal_trans_id, $model->id);
                             }
+
+                            $total_borrowed = (float)(\common\models\JournalTransLine::find()
+                                ->where(['journal_trans_id' => $journal_trans_id])
+                                ->andWhere(['or', ['status' => null], ['!=', 'status', 300]])
+                                ->sum('qty') ?: 0);
+                            $total_returned = (float)(\common\models\JournalTransLine::find()
+                                ->alias('l')
+                                ->innerJoin('journal_trans t', 't.id = l.journal_trans_id')
+                                ->where(['l.journal_trans_ref_id' => $journal_trans_id])
+                                ->andWhere(['or', ['l.status' => null], ['!=', 'l.status', 300]])
+                                ->andWhere(['or', ['t.status' => null], ['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL]])
+                                ->sum('l.qty') ?: 0);
+                            $remaining_doc_qty = max(0, $total_borrowed - $total_returned);
+
                             $transaction->commit();
-                            \Yii::$app->session->setFlash('success', 'บันทึกรายการรับคืนสินค้าสำเร็จ');
+                            if ($remaining_doc_qty <= 0) {
+                                $returnMsg = "ดำเนินการคืนสินค้าและปรับปรุงสต๊อกเรียบร้อยแล้ว (เลขที่เอกสารรับคืน: {$model->journal_no}, จำนวนคืน " . number_format($returned_total_qty, 0) . " ชิ้น) — รับคืนครบทุกรายการแล้ว";
+                            } else {
+                                $returnMsg = "ดำเนินการคืนสินค้าและปรับปรุงสต๊อกเรียบร้อยแล้ว (เลขที่เอกสารรับคืน: {$model->journal_no}, จำนวนคืน " . number_format($returned_total_qty, 0) . " ชิ้น) — คงเหลือค้างคืนอีก " . number_format($remaining_doc_qty, 0) . " ชิ้น";
+                            }
+                            \Yii::$app->session->setFlash('success', $returnMsg);
+                            \Yii::$app->session->setFlash('return-success', $returnMsg);
                         } catch (\Exception $e) {
                             $transaction->rollBack();
                             $this->releaseSubmitToken($submit_token);
@@ -1181,6 +1223,8 @@ class JournaltransController extends Controller
                     } finally {
                         $this->releaseActionLock($lockKey);
                     }
+                } else {
+                    \Yii::$app->session->setFlash('error', 'กรุณาระบุจำนวนและเลือกคลังสินค้าที่ต้องการรับคืนให้ครบถ้วน');
                 }
             }
         }
@@ -1192,20 +1236,20 @@ class JournaltransController extends Controller
         // qty ที่ถูกยืม
         $borrow_qty = \common\models\JournalTransLine::find()
             ->where(['journal_trans_id' => $journal_trans_id, 'product_id' => $product_id])
-            ->andWhere(['!=', 'status', 300])
+            ->andWhere(['or', ['status' => null], ['!=', 'status', 300]])
             ->sum('qty');
 
         if ($borrow_qty === null) {
             return; // ถ้าไม่มี line ยืม ไม่ต้องทำอะไร
         }
 
-        // qty ที่คืนมาแล้ว (ไม่รวมรายการที่ยกเลิก)
+        // qty ที่คืนมาแล้ว (ไม่รวมรายการที่ยกเลิก, NULL-safe)
         $return_qty = \common\models\JournalTransLine::find()
             ->alias('l')
             ->innerJoin('journal_trans t', 't.id = l.journal_trans_id')
             ->where(['l.journal_trans_ref_id' => $journal_trans_id, 'l.product_id' => $product_id])
-            ->andWhere(['!=', 'l.status', 300])
-            ->andWhere(['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL])
+            ->andWhere(['or', ['l.status' => null], ['!=', 'l.status', 300]])
+            ->andWhere(['or', ['t.status' => null], ['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL]])
             ->sum('l.qty');
 
         if ($return_qty === null) {
@@ -1216,7 +1260,7 @@ class JournaltransController extends Controller
         if ($return_qty >= $borrow_qty) {
             $trans_lines = \common\models\JournalTransLine::find()
                 ->where(['journal_trans_id' => $journal_trans_id, 'product_id' => $product_id])
-                ->andWhere(['!=', 'status', 300])
+                ->andWhere(['or', ['status' => null], ['!=', 'status', 300]])
                 ->all();
 
             foreach ($trans_lines as $trans_line) {
@@ -1231,20 +1275,20 @@ class JournaltransController extends Controller
         // qty ที่ถูกยืม (จาก original product)
         $borrow_qty = \common\models\JournalTransLine::find()
             ->where(['journal_trans_id' => $journal_trans_id, 'product_id' => $original_product_id])
-            ->andWhere(['!=', 'status', 300])
+            ->andWhere(['or', ['status' => null], ['!=', 'status', 300]])
             ->sum('qty');
 
         if ($borrow_qty === null) {
             return;
         }
 
-        // qty ที่คืน (นับตาม original product เช่นกัน และไม่รวมรายการที่ยกเลิก)
+        // qty ที่คืน (นับตาม original product เช่นกัน และไม่รวมรายการที่ยกเลิก, NULL-safe)
         $return_qty = \common\models\JournalTransLine::find()
             ->alias('l')
             ->innerJoin('journal_trans t', 't.id = l.journal_trans_id')
             ->where(['l.journal_trans_ref_id' => $journal_trans_id, 'l.product_id' => $original_product_id])
-            ->andWhere(['!=', 'l.status', 300])
-            ->andWhere(['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL])
+            ->andWhere(['or', ['l.status' => null], ['!=', 'l.status', 300]])
+            ->andWhere(['or', ['t.status' => null], ['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL]])
             ->sum('l.qty');
 
         if ($return_qty === null) {
@@ -1254,7 +1298,7 @@ class JournaltransController extends Controller
         if ($return_qty >= $borrow_qty) {
             $trans_lines = \common\models\JournalTransLine::find()
                 ->where(['journal_trans_id' => $journal_trans_id, 'product_id' => $original_product_id])
-                ->andWhere(['!=', 'status', 300])
+                ->andWhere(['or', ['status' => null], ['!=', 'status', 300]])
                 ->all();
 
             foreach ($trans_lines as $trans_line) {
@@ -1273,12 +1317,12 @@ class JournaltransController extends Controller
                 ->alias('l')
                 ->innerJoin('journal_trans t', 't.id = l.journal_trans_id')
                 ->where(['l.journal_trans_ref_id' => $journal_trans_origin_id])
-                ->andWhere(['!=', 'l.status', 300])
-                ->andWhere(['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL])
+                ->andWhere(['or', ['l.status' => null], ['!=', 'l.status', 300]])
+                ->andWhere(['or', ['t.status' => null], ['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL]])
                 ->sum('l.qty') ?: 0; // จำนวนคืนทั้งหมด (ไม่รวมที่ยกเลิก)
             $trans_sum = \common\models\JournalTransLine::find()
                 ->where(['journal_trans_id' => $journal_trans_origin_id])
-                ->andWhere(['!=', 'status', 300])
+                ->andWhere(['or', ['status' => null], ['!=', 'status', 300]])
                 ->sum('qty') ?: 0; // จำนวนยืมทั้งหมด
             if ($trans_sum > 0 && $return_sum >= $trans_sum) {
                 $model = \backend\models\JournalTrans::findOne($journal_trans_origin_id);
@@ -1475,7 +1519,7 @@ class JournaltransController extends Controller
                         $model->status = JournalTrans::JOURNAL_TRANS_STATUS_CANCEL;
                         if ($model->save(false)) {
                             $model_line = JournalTransLine::find()->where(['journal_trans_id' => $id])
-                                ->andFilterWhere(['<>', 'status', 300])
+                                ->andWhere(['or', ['status' => null], ['!=', 'status', 300]])
                                 ->all();
                             if ($model_line) {
                                 foreach ($model_line as $value) {

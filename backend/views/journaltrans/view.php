@@ -361,6 +361,39 @@ $yes_no = [['id' => 0, 'name' => 'NO'], ['id' => 1, 'name' => 'YES']];
             <h4 style="margin-top:15px;">กำลังบันทึกข้อมูล... กรุณารอสักครู่</h4>
         </div>
 
+        <?php
+        $session = \Yii::$app->session;
+        $flashReturnSuccess = $session->getFlash('return-success');
+        $flashSuccess = $session->getFlash('success') ?: $session->getFlash('msg-success');
+        $flashWarning = $session->getFlash('warning');
+        $flashError = $session->getFlash('error') ?: $session->getFlash('msg-error');
+        $displaySuccess = $flashReturnSuccess ?: $flashSuccess;
+        ?>
+        <?php if (!empty($displaySuccess)): ?>
+            <div class="alert alert-success alert-dismissible fade show" role="alert">
+                <i class="fa fa-check-circle"></i> <?= Html::encode($displaySuccess) ?>
+                <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+        <?php endif; ?>
+        <?php if (!empty($flashWarning)): ?>
+            <div class="alert alert-warning alert-dismissible fade show" role="alert">
+                <i class="fa fa-exclamation-triangle"></i> <?= $flashWarning ?>
+                <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+        <?php endif; ?>
+        <?php if (!empty($flashError)): ?>
+            <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                <i class="fa fa-exclamation-circle"></i> <?= Html::encode($flashError) ?>
+                <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+        <?php endif; ?>
+
         <p>
             <?= Html::a('แก้ไข', ['update', 'id' => $model->id], ['class' => 'btn btn-primary']) ?>
             <?= $model->status != 3 && $model->status != 4 ? Html::a('ลบ', ['delete', 'id' => $model->id], [
@@ -441,6 +474,38 @@ $yes_no = [['id' => 0, 'name' => 'NO'], ['id' => 1, 'name' => 'YES']];
         <h3>รายการสินค้า</h3>
 
         <?php
+        $returnable_lines = [];
+        $line_return_info = [];
+        if (in_array((int)$model->trans_type_id, [5, 7])) {
+            $returned_pool = [];
+            foreach ($lines as $value) {
+                if ((int)$value->status === 300) {
+                    $line_return_info[$value->id] = ['returned' => 0, 'remain' => 0];
+                    continue;
+                }
+                if ((int)$value->status === 1) {
+                    $line_return_info[$value->id] = ['returned' => (float)$value->qty, 'remain' => 0];
+                    continue;
+                }
+                $pid = (int)$value->product_id;
+                if (!isset($returned_pool[$pid])) {
+                    $returned_pool[$pid] = (float)getReturnedQtyTotal($model->id, $pid);
+                }
+                $line_qty = (float)$value->qty;
+                $used = min($line_qty, $returned_pool[$pid]);
+                $returned_pool[$pid] -= $used;
+                $remain_qty = $line_qty - $used;
+                $line_return_info[$value->id] = ['returned' => $used, 'remain' => $remain_qty];
+                if ((int)$model->status !== \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL && $remain_qty > 0) {
+                    $returnable_lines[] = [
+                        'line' => $value,
+                        'returned_qty' => $used,
+                        'remain_qty' => $remain_qty,
+                    ];
+                }
+            }
+        }
+
         $dataProvider = new ArrayDataProvider([
             'allModels' => $lines,
             'pagination' => false,
@@ -504,9 +569,20 @@ $yes_no = [['id' => 0, 'name' => 'NO'], ['id' => 1, 'name' => 'YES']];
                 [
                     'label' => 'ยกเลิกการทำรายการ',
                     'format' => 'raw',
-                    'value' => function ($data) {
-                        if ($data->status == 1 and ($data->journalTrans->trans_type_id == 5 || $data->journalTrans->trans_type_id == 6 || $data->journalTrans->trans_type_id == 7 || $data->journalTrans->trans_type_id == 8)) {
-                            return '<div class="text-success">รับคืนสินค้าแล้ว</div>';
+                    'value' => function ($data) use ($line_return_info) {
+                        if ($data->journalTrans && in_array((int)$data->journalTrans->trans_type_id, [5, 7])) {
+                            if ((int)$data->status === 300) {
+                                return '<div class="badge badge-danger">ยกเลิกแล้ว</div>';
+                            }
+                            $info = $line_return_info[$data->id] ?? ['returned' => 0, 'remain' => (float)$data->qty];
+                            if ((int)$data->status === 1 || $info['remain'] <= 0) {
+                                return '<div class="text-success"><i class="fa fa-check-circle"></i> รับคืนสินค้าแล้ว</div>';
+                            }
+                            $badge = '';
+                            if ($info['returned'] > 0) {
+                                $badge = '<div class="text-info mb-1"><small>คืนแล้ว ' . number_format($info['returned'], 0) . '/' . number_format((float)$data->qty, 0) . '</small></div>';
+                            }
+                            return $badge . '<div class="btn btn-danger" data-var="' . $data->id . '" data-value="' . $info['remain'] . '" onclick="canelline($(this))">ยกเลิก</div>';
                         } else {
                             if ($data->status != 300) {
                                 return '<div class="btn btn-danger" data-var="' . $data->id . '" data-value="' . $data->qty . '" onclick="canelline($(this))">ยกเลิก</div>';
@@ -536,195 +612,214 @@ $yes_no = [['id' => 0, 'name' => 'NO'], ['id' => 1, 'name' => 'YES']];
         </div>
 
         <br/>
-        <?php if ($model->trans_type_id == 7 && $model->status != 3): ?>
-            <div class="row">
-                <div class="col-lg-12">
-                    <h4>รับสินค้าคืนช่าง</h4>
-                </div>
-            </div>
-            <form id="form-return-fix" onsubmit="return handleReturnFixSubmit(this);"
-                  action="<?= \yii\helpers\Url::to(['journaltrans/addreturnproduct'], true) ?>" method="post">
-                <input type="hidden" name="submit_token" value="<?= \Yii::$app->security->generateRandomString(32) ?>">
-                <input type="hidden" name="journal_trans_id" value="<?= $model->id ?>">
-                <input type="hidden" name="trans_type_id" value="8">
-                <div class="row" style="margin-top: 10px">
-                    <div class="col-lg-2">
-                        <label for="">สินค้า</label>
-                    </div>
-                    <div class="col-lg-1">
-                        <label for="">จำนวนเบิก</label>
-                    </div>
-                    <div class="col-lg-1">
-                        <label for="">จำนวนคืน</label>
-                    </div>
-                    <div class="col-lg-1">
-                        <label for="">กลับเข้าคลัง</label>
-                    </div>
-                    <div class="col-lg-1">
-                        <label for="">คืนเป็นสินค้า</label>
-                    </div>
-                    <div class="col-lg-2">
-                        <label for="">เป็นสินค้าเดิม</label>
-                    </div>
-                    <div class="col-lg-3">
-                        <label for="">หมายเหตุ</label>
-                    </div>
-                </div>
-                <?php
-                $row_index = 0; // เพิ่มตัวแปรนับแถว
-                $has_line = 0;
-                foreach ($lines as $value): ?>
-                    <?php
-                    if ($value->status == 1 || $value->status == 300) {
-                        continue; // 1 คืนสินค้าแล้ว 300 ยกเลิก
-                    } else {
-                        $has_line += 1;
-                    }
-                    ?>
-                    <?php
-                    $check_return_qty = getReturnProduct($model->id, $value->product_id, $value->qty);
-                    if ($check_return_qty == 0) continue;
+        <?php $autoCheck = (count($returnable_lines) === 1); ?>
 
-                    $product_can_return = getCanreturnProduct($value->product_id);
-                    ?>
-                    <div class="row" style="margin-top: 10px; position: relative;">
+        <?php if ($model->trans_type_id == 7 && (int)$model->status !== \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL): ?>
+            <?php if ((int)$model->status === 3 || empty($returnable_lines)): ?>
+                <div class="alert alert-success">
+                    <i class="fa fa-check-circle"></i> เอกสารนี้ดำเนินการรับคืนสินค้าครบถ้วนแล้ว
+                </div>
+            <?php else: ?>
+                <div class="row">
+                    <div class="col-lg-12">
+                        <h4>รับสินค้าคืนช่าง</h4>
+                        <p class="text-muted mb-2"><small>ติ๊กเลือกรายการที่ต้องการคืน (สามารถทยอยคืนทีละรายการ หรือระบุจำนวนคืนบางส่วนได้)</small></p>
+                    </div>
+                </div>
+                <form id="form-return-fix" onsubmit="return handleReturnFixSubmit(this);"
+                      action="<?= \yii\helpers\Url::to(['journaltrans/addreturnproduct'], true) ?>" method="post">
+                    <input type="hidden" name="submit_token" value="<?= \Yii::$app->security->generateRandomString(32) ?>">
+                    <input type="hidden" name="has_return_selector" value="1">
+                    <input type="hidden" name="journal_trans_id" value="<?= $model->id ?>">
+                    <input type="hidden" name="trans_type_id" value="8">
+                    <div class="row" style="margin-top: 10px">
+                        <div class="col-lg-1 text-center">
+                            <label><input type="checkbox" class="check-all-return" <?= $autoCheck ? 'checked' : '' ?>> เลือก</label>
+                        </div>
                         <div class="col-lg-2">
-                            <input type="hidden" name="product_id[]" value="<?= $value->product_id ?>">
-                            <input type="hidden" name="warehouse_id[]" value="<?= $value->warehouse_id ?>">
-                            <input type="hidden" name="journal_trans_line_id[]" value="<?= $value->id ?>">
-                            <input type="text" class="form-control" readonly
-                                   value="<?= \backend\models\Product::findName($value->product_id) ?>">
+                            <label for="">สินค้า</label>
                         </div>
                         <div class="col-lg-1">
-                            <input type="text" class="form-control" readonly value="<?= $value->qty ?>">
+                            <label for="">เบิก / ค้างคืน</label>
                         </div>
                         <div class="col-lg-1">
-                            <input type="number" name="return_qty[]" class="form-control line-return-qty"
-                                   value="<?= $check_return_qty ?>" data-var="<?= $check_return_qty ?>"
-                                   onchange="checkReturnQty($(this))">
+                            <label for="">จำนวนคืน</label>
                         </div>
                         <div class="col-lg-1">
-                            <select name="return_to_warehouse[]" class="form-control line-return-to-warehouse">
-                                <option value="-1">-- เลือกคลัง --</option>
-                                <?php foreach ($warehouse_data as $value_warehouse): ?>
-                                    <option value="<?= $value_warehouse->id ?>"><?= $value_warehouse->name ?></option>
-                                <?php endforeach; ?>
-                            </select>
+                            <label for="">กลับเข้าคลัง</label>
                         </div>
                         <div class="col-lg-1">
-                            <select name="return_to_type[]" class="form-control line-return-to-type">
-                                <?php for ($i = 0; $i <= count($product_type) - 1; $i++): ?>
-                                    <option value="<?= $product_type[$i]['id'] ?>"><?= $product_type[$i]['name'] ?></option>
-                                <?php endfor; ?>
-                            </select>
+                            <label for="">คืนเป็นสินค้า</label>
                         </div>
-                        <div class="col-lg-2 product-field-container">
-                            <input type="text"
-                                   name="return_to_product_name[]"
-                                   class="form-control product-autocomplete"
-                                   placeholder="พิมพ์ชื่อสินค้าหรือรหัสสินค้า..."
-                                   data-index="<?= $row_index ?>"
-                                   autocomplete="off">
-                            <input type="hidden" name="return_to_product[]" class="product-id-hidden"
-                                   data-index="<?= $row_index ?>" value="">
-                            <div class="autocomplete-dropdown" data-index="<?= $row_index ?>"></div>
+                        <div class="col-lg-2">
+                            <label for="">เป็นสินค้าเดิม</label>
                         </div>
                         <div class="col-lg-3">
-                            <input type="text" name="return_remark[]" class="form-control line-return-remark" value="">
+                            <label for="">หมายเหตุ</label>
                         </div>
                     </div>
                     <?php
-                    $row_index++; // เพิ่มค่า index สำหรับแถวถัดไป
+                    $row_index = 0;
+                    foreach ($returnable_lines as $item):
+                        $value = $item['line'];
+                        $returned_qty = $item['returned_qty'];
+                        $check_return_qty = $item['remain_qty'];
+                        $qty_label = $returned_qty > 0
+                            ? number_format((float)$value->qty, 0) . ' (คืนแล้ว ' . number_format($returned_qty, 0) . ')'
+                            : number_format((float)$value->qty, 0);
                     ?>
-                <?php endforeach; ?>
-                <br/>
-                <div class="row">
-                    <div class="col-lg-3">
-                        <?php if ($has_line > 0): ?>
+                        <div class="row return-item-row" style="margin-top: 10px; position: relative;">
+                            <div class="col-lg-1 text-center" style="padding-top: 8px;">
+                                <input type="checkbox" name="return_selected[<?= $row_index ?>]" value="1"
+                                       class="line-return-select" <?= $autoCheck ? 'checked' : '' ?>>
+                            </div>
+                            <div class="col-lg-2">
+                                <input type="hidden" name="product_id[<?= $row_index ?>]" value="<?= $value->product_id ?>">
+                                <input type="hidden" name="warehouse_id[<?= $row_index ?>]" value="<?= $value->warehouse_id ?>">
+                                <input type="hidden" name="journal_trans_line_id[<?= $row_index ?>]" value="<?= $value->id ?>">
+                                <input type="text" class="form-control" readonly
+                                       value="<?= \backend\models\Product::findName($value->product_id) ?>">
+                            </div>
+                            <div class="col-lg-1">
+                                <input type="text" class="form-control" readonly value="<?= $qty_label ?>">
+                            </div>
+                            <div class="col-lg-1">
+                                <input type="number" name="return_qty[<?= $row_index ?>]" class="form-control line-return-qty"
+                                       min="0" max="<?= $check_return_qty ?>"
+                                       value="<?= $check_return_qty ?>" data-var="<?= $check_return_qty ?>"
+                                       onchange="checkReturnQty($(this))">
+                            </div>
+                            <div class="col-lg-1">
+                                <select name="return_to_warehouse[<?= $row_index ?>]" class="form-control line-return-to-warehouse">
+                                    <option value="-1">-- เลือกคลัง --</option>
+                                    <?php foreach ($warehouse_data as $value_warehouse): ?>
+                                        <option value="<?= $value_warehouse->id ?>"><?= $value_warehouse->name ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-lg-1">
+                                <select name="return_to_type[<?= $row_index ?>]" class="form-control line-return-to-type">
+                                    <?php for ($i = 0; $i <= count($product_type) - 1; $i++): ?>
+                                        <option value="<?= $product_type[$i]['id'] ?>"><?= $product_type[$i]['name'] ?></option>
+                                    <?php endfor; ?>
+                                </select>
+                            </div>
+                            <div class="col-lg-2 product-field-container">
+                                <input type="text"
+                                       name="return_to_product_name[<?= $row_index ?>]"
+                                       class="form-control product-autocomplete"
+                                       placeholder="พิมพ์ชื่อสินค้าหรือรหัสสินค้า..."
+                                       data-index="<?= $row_index ?>"
+                                       autocomplete="off">
+                                <input type="hidden" name="return_to_product[<?= $row_index ?>]" class="product-id-hidden"
+                                       data-index="<?= $row_index ?>" value="">
+                                <div class="autocomplete-dropdown" data-index="<?= $row_index ?>"></div>
+                            </div>
+                            <div class="col-lg-3">
+                                <input type="text" name="return_remark[<?= $row_index ?>]" class="form-control line-return-remark" value="">
+                            </div>
+                        </div>
+                        <?php $row_index++; ?>
+                    <?php endforeach; ?>
+                    <br/>
+                    <div class="row">
+                        <div class="col-lg-3">
                             <button type="submit" class="btn btn-success btn-submit-return">บันทึกรายการ</button>
-                        <?php endif; ?>
+                        </div>
                     </div>
-                </div>
-            </form>
+                </form>
+            <?php endif; ?>
         <?php endif; ?>
 
-        <?php if ($model->trans_type_id == 5 && $model->status != 3): ?> <!-- คืนยืม -->
-            <div class="row">
-                <div class="col-lg-12">
-                    <h4>รับคืนยืมสินค้า</h4>
+        <?php if ($model->trans_type_id == 5 && (int)$model->status !== \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL): ?> <!-- คืนยืม -->
+            <?php if ((int)$model->status === 3 || empty($returnable_lines)): ?>
+                <div class="alert alert-success">
+                    <i class="fa fa-check-circle"></i> เอกสารนี้ดำเนินการรับคืนสินค้าครบถ้วนแล้ว
                 </div>
-            </div>
-            <form id="form-return-loan" onsubmit="return handleReturnLoanSubmit(this);"
-                  action="<?= \yii\helpers\Url::to(['journaltrans/addreturnproduct'], true) ?>" method="post">
-                <input type="hidden" name="submit_token" value="<?= \Yii::$app->security->generateRandomString(32) ?>">
-                <input type="hidden" name="journal_trans_id" value="<?= $model->id ?>">
-                <input type="hidden" name="trans_type_id" value="6">
-                <div class="row" style="margin-top: 10px">
-                    <div class="col-lg-3">
-                        <label for="">สินค้า</label>
-                    </div>
-                    <div class="col-lg-2">
-                        <label for="">จำนวนเบิก</label>
-                    </div>
-                    <div class="col-lg-2">
-                        <label for="">จำนวนคืน</label>
-                    </div>
-                    <div class="col-lg-2">
-                        <label for="">กลับเข้าคลัง</label>
-                    </div>
-                    <div class="col-lg-3">
-                        <label for="">หมายเหตุ</label>
-                    </div>
-                </div>
-                <?php $has_line = 0; ?>
-                <?php foreach ($lines as $value): ?>
-                    <?php
-                    if ($value->status == 1 || $value->status == 300) {
-                        continue;
-                    } else {
-                        $has_line += 1;
-                    }
-                    ?>
-                    <?php
-                    $check_return_qty = getReturnProduct($model->id, $value->product_id, $value->qty);
-                    if ($check_return_qty == 0) continue;
-                    ?>
-                    <div class="row" style="margin-top: 10px">
-                        <div class="col-lg-3">
-                            <input type="hidden" name="product_id[]" value="<?= $value->product_id ?>">
-                            <input type="text" class="form-control" readonly
-                                   value="<?= \backend\models\Product::findName($value->product_id) ?>">
-                        </div>
-                        <div class="col-lg-2">
-                            <input type="text" class="form-control" readonly value="<?= $value->qty ?>">
-                        </div>
-                        <div class="col-lg-2">
-                            <input type="number" name="return_qty[]" class="form-control line-loan-return-qty"
-                                   value="<?= $check_return_qty ?>" data-var="<?= $check_return_qty ?>"
-                                   onchange="checkReturnQty($(this))">
-                        </div>
-                        <div class="col-lg-2">
-                            <select name="return_to_warehouse[]" class="form-control line-loan-return-warehouse">
-                                <option value="">--เลือกคลัง--</option>
-                                <?php foreach ($warehouse_data as $value_warehouse): ?>
-                                    <option value="<?= $value_warehouse->id ?>"><?= $value_warehouse->name ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                        <div class="col-lg-3">
-                            <input type="text" name="return_remark[]" class="form-control">
-                        </div>
-                    </div>
-                <?php endforeach; ?>
-                <br/>
+            <?php else: ?>
                 <div class="row">
-                    <?php if ($has_line > 0): ?>
+                    <div class="col-lg-12">
+                        <h4>รับคืนยืมสินค้า</h4>
+                        <p class="text-muted mb-2"><small>ติ๊กเลือกรายการที่ต้องการคืน (สามารถทยอยคืนทีละรายการ หรือระบุจำนวนคืนบางส่วนได้)</small></p>
+                    </div>
+                </div>
+                <form id="form-return-loan" onsubmit="return handleReturnLoanSubmit(this);"
+                      action="<?= \yii\helpers\Url::to(['journaltrans/addreturnproduct'], true) ?>" method="post">
+                    <input type="hidden" name="submit_token" value="<?= \Yii::$app->security->generateRandomString(32) ?>">
+                    <input type="hidden" name="has_return_selector" value="1">
+                    <input type="hidden" name="journal_trans_id" value="<?= $model->id ?>">
+                    <input type="hidden" name="trans_type_id" value="6">
+                    <div class="row" style="margin-top: 10px">
+                        <div class="col-lg-1 text-center">
+                            <label><input type="checkbox" class="check-all-return" <?= $autoCheck ? 'checked' : '' ?>> เลือก</label>
+                        </div>
+                        <div class="col-lg-3">
+                            <label for="">สินค้า</label>
+                        </div>
+                        <div class="col-lg-2">
+                            <label for="">เบิก / ค้างคืน</label>
+                        </div>
+                        <div class="col-lg-2">
+                            <label for="">จำนวนคืน</label>
+                        </div>
+                        <div class="col-lg-2">
+                            <label for="">กลับเข้าคลัง</label>
+                        </div>
+                        <div class="col-lg-2">
+                            <label for="">หมายเหตุ</label>
+                        </div>
+                    </div>
+                    <?php
+                    $row_index = 0;
+                    foreach ($returnable_lines as $item):
+                        $value = $item['line'];
+                        $returned_qty = $item['returned_qty'];
+                        $check_return_qty = $item['remain_qty'];
+                        $qty_label = $returned_qty > 0
+                            ? number_format((float)$value->qty, 0) . ' (คืนแล้ว ' . number_format($returned_qty, 0) . ')'
+                            : number_format((float)$value->qty, 0);
+                    ?>
+                        <div class="row return-item-row" style="margin-top: 10px">
+                            <div class="col-lg-1 text-center" style="padding-top: 8px;">
+                                <input type="checkbox" name="return_selected[<?= $row_index ?>]" value="1"
+                                       class="line-return-select" <?= $autoCheck ? 'checked' : '' ?>>
+                            </div>
+                            <div class="col-lg-3">
+                                <input type="hidden" name="product_id[<?= $row_index ?>]" value="<?= $value->product_id ?>">
+                                <input type="text" class="form-control" readonly
+                                       value="<?= \backend\models\Product::findName($value->product_id) ?>">
+                            </div>
+                            <div class="col-lg-2">
+                                <input type="text" class="form-control" readonly value="<?= $qty_label ?>">
+                            </div>
+                            <div class="col-lg-2">
+                                <input type="number" name="return_qty[<?= $row_index ?>]" class="form-control line-loan-return-qty"
+                                       min="0" max="<?= $check_return_qty ?>"
+                                       value="<?= $check_return_qty ?>" data-var="<?= $check_return_qty ?>"
+                                       onchange="checkReturnQty($(this))">
+                            </div>
+                            <div class="col-lg-2">
+                                <select name="return_to_warehouse[<?= $row_index ?>]" class="form-control line-loan-return-warehouse">
+                                    <option value="">--เลือกคลัง--</option>
+                                    <?php foreach ($warehouse_data as $value_warehouse): ?>
+                                        <option value="<?= $value_warehouse->id ?>"><?= $value_warehouse->name ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-lg-2">
+                                <input type="text" name="return_remark[<?= $row_index ?>]" class="form-control">
+                            </div>
+                        </div>
+                        <?php $row_index++; ?>
+                    <?php endforeach; ?>
+                    <br/>
+                    <div class="row">
                         <div class="col-lg-3">
                             <button type="submit" class="btn btn-success btn-submit-return">บันทึกรายการ</button>
                         </div>
-                    <?php endif; ?>
-                </div>
-            </form>
+                    </div>
+                </form>
+            <?php endif; ?>
         <?php endif; ?>
         <br/>
 
@@ -769,17 +864,25 @@ $yes_no = [['id' => 0, 'name' => 'NO'], ['id' => 1, 'name' => 'YES']];
 
 
 <?php
+function getReturnedQtyTotal($journal_trans_id, $product_id)
+{
+    if (!$journal_trans_id || !$product_id) {
+        return 0;
+    }
+    return (float)(\common\models\JournalTransLine::find()
+        ->alias('l')
+        ->innerJoin('journal_trans t', 't.id = l.journal_trans_id')
+        ->where(['l.journal_trans_ref_id' => $journal_trans_id, 'l.product_id' => $product_id])
+        ->andWhere(['or', ['l.status' => null], ['!=', 'l.status', 300]])
+        ->andWhere(['or', ['t.status' => null], ['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL]])
+        ->sum('l.qty') ?: 0);
+}
+
 function getReturnProduct($journal_trans_id, $product_id, $original_qty)
 {
     $qty = 0;
     if ($product_id && $original_qty) {
-        $return_qty = \common\models\JournalTransLine::find()
-            ->alias('l')
-            ->innerJoin('journal_trans t', 't.id = l.journal_trans_id')
-            ->where(['l.journal_trans_ref_id' => $journal_trans_id, 'l.product_id' => $product_id])
-            ->andWhere(['!=', 'l.status', 300])
-            ->andWhere(['!=', 't.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL])
-            ->sum('l.qty') ?: 0;
+        $return_qty = getReturnedQtyTotal($journal_trans_id, $product_id);
         if ($return_qty <= $original_qty) {
             $qty = $original_qty - $return_qty;
         }
@@ -843,10 +946,45 @@ $js = <<<JS
 function checkReturnQty(e){
     var remain_qty = parseFloat(e.attr('data-var'));
     var return_qty = parseFloat(e.val());
-    if(return_qty > remain_qty){
+    if (isNaN(return_qty) || return_qty < 0) {
+        return_qty = 0;
+        e.val(0);
+    } else if (return_qty > remain_qty) {
+        return_qty = remain_qty;
         e.val(remain_qty);
     }
+    var row = e.closest('.return-item-row');
+    var chk = row.find('.line-return-select');
+    if (chk.length) {
+        chk.prop('checked', return_qty > 0);
+        syncCheckAllState(row.closest('form'));
+    }
 }
+
+function syncCheckAllState(formEl) {
+    var total = formEl.find('.line-return-select').length;
+    var checked = formEl.find('.line-return-select:checked').length;
+    formEl.find('.check-all-return').prop('checked', total > 0 && total === checked);
+}
+
+$(document).on('change', '.check-all-return', function() {
+    var formEl = $(this).closest('form');
+    formEl.find('.line-return-select').prop('checked', $(this).is(':checked'));
+});
+
+$(document).on('change', '.line-return-select', function() {
+    syncCheckAllState($(this).closest('form'));
+});
+
+$(document).on('change', '.line-return-to-warehouse, .line-loan-return-warehouse', function() {
+    var val = $(this).val();
+    var row = $(this).closest('.return-item-row');
+    var qtyVal = parseFloat(row.find('.line-return-qty, .line-loan-return-qty').val());
+    if (val && val !== '-1' && qtyVal > 0) {
+        row.find('.line-return-select').prop('checked', true);
+        syncCheckAllState(row.closest('form'));
+    }
+});
 
 function checkReturnNew(e){
     var type = e.val();
@@ -859,43 +997,58 @@ function checkReturnNew(e){
 }
 
 function validateForm() {
-    let select_warehouses = document.querySelectorAll('.line-return-to-warehouse');
-    let select_qty = document.querySelectorAll('.line-return-qty');
-    let hasPositiveQty = false;
-    
-    for (let i = 0; i < select_warehouses.length; i++) {
-        // ลบ required ก่อนทุกครั้ง
-        select_warehouses[i].removeAttribute("required");
-        let q = parseFloat(select_qty[i].value);
-    
-        if (q > 0) {
-            hasPositiveQty = true;
-            // ถ้าจำนวน > 0 แต่ยังไม่ได้เลือกคลัง
-            if (select_warehouses[i].value === '-1' || select_warehouses[i].value === '') {
-                select_warehouses[i].focus();
-                alert("กรุณาเลือกคลัง");
-                return false;
-            }
-        }
-    }
+    var formEl = $('#form-return-fix');
+    var rows = formEl.find('.return-item-row');
+    var checkedCount = 0;
+    var isValid = true;
 
-    if (!hasPositiveQty) {
-        alert("กรุณาระบุจำนวนที่ต้องการคืนอย่างน้อย 1 รายการ");
+    rows.each(function() {
+        var row = $(this);
+        var isChecked = row.find('.line-return-select').is(':checked');
+        var wh = row.find('.line-return-to-warehouse');
+        wh.removeAttr('required');
+
+        if (!isChecked) {
+            return true; // continue
+        }
+
+        var qtyInput = row.find('.line-return-qty');
+        var q = parseFloat(qtyInput.val());
+        if (isNaN(q) || q <= 0) {
+            alert('กรุณาระบุจำนวนคืนให้มากกว่า 0 สำหรับรายการที่เลือก');
+            qtyInput.focus();
+            isValid = false;
+            return false;
+        }
+
+        if (wh.val() === '-1' || wh.val() === '') {
+            alert('กรุณาเลือกคลัง');
+            wh.focus();
+            isValid = false;
+            return false;
+        }
+
+        var prodHidden = row.find('.product-id-hidden');
+        var remarkInput = row.find('.line-return-remark');
+        if ((prodHidden.val() === '' || prodHidden.val() === undefined) && remarkInput.val() === '') {
+            alert('กรุณาตรวจสอบสินค้าให้ครบถ้วน');
+            row.find('.product-autocomplete').focus();
+            isValid = false;
+            return false;
+        }
+
+        checkedCount++;
+    });
+
+    if (!isValid) {
         return false;
     }
-    
-    let line_remark = document.querySelectorAll('.line-return-remark');
-    let selects = document.querySelectorAll('.product-id-hidden');
-    for (let i = 0; i < selects.length; i++) {
-         if (parseFloat(select_qty[i].value) > 0) {
-            if ((selects[i].value === '' || selects[i].value === undefined) && line_remark[i].value === '') {
-                console.log(selects[i].value);
-                alert('กรุณาตรวจสอบสินค้าให้ครบถ้วน');
-                selects[i].focus();
-                return false;
-            }
-        }
+
+    if (checkedCount === 0) {
+        alert('กรุณาเลือกรายการและระบุจำนวนที่ต้องการคืนอย่างน้อย 1 รายการ');
+        return false;
     }
+
     return true;
 }
 
@@ -916,24 +1069,43 @@ function handleReturnLoanSubmit(formEl) {
     if ($(formEl).data('submitting')) {
         return false;
     }
-    let select_warehouses = document.querySelectorAll('.line-loan-return-warehouse');
-    let select_qty = document.querySelectorAll('.line-loan-return-qty');
-    let hasPositiveQty = false;
+    var rows = $(formEl).find('.return-item-row');
+    var checkedCount = 0;
+    var isValid = true;
 
-    for (let i = 0; i < select_qty.length; i++) {
-        let q = parseFloat(select_qty[i].value);
-        if (q > 0) {
-            hasPositiveQty = true;
-            if (!select_warehouses[i] || select_warehouses[i].value === '' || select_warehouses[i].value === '-1') {
-                if (select_warehouses[i]) select_warehouses[i].focus();
-                alert("กรุณาเลือกคลัง");
-                return false;
-            }
+    rows.each(function() {
+        var row = $(this);
+        var isChecked = row.find('.line-return-select').is(':checked');
+        if (!isChecked) {
+            return true; // continue
         }
+
+        var qtyInput = row.find('.line-loan-return-qty');
+        var q = parseFloat(qtyInput.val());
+        if (isNaN(q) || q <= 0) {
+            alert('กรุณาระบุจำนวนคืนให้มากกว่า 0 สำหรับรายการที่เลือก');
+            qtyInput.focus();
+            isValid = false;
+            return false;
+        }
+
+        var wh = row.find('.line-loan-return-warehouse');
+        if (!wh.length || wh.val() === '' || wh.val() === '-1') {
+            alert('กรุณาเลือกคลัง');
+            wh.focus();
+            isValid = false;
+            return false;
+        }
+
+        checkedCount++;
+    });
+
+    if (!isValid) {
+        return false;
     }
 
-    if (!hasPositiveQty) {
-        alert("กรุณาระบุจำนวนที่ต้องการคืนอย่างน้อย 1 รายการ");
+    if (checkedCount === 0) {
+        alert('กรุณาเลือกรายการและระบุจำนวนที่ต้องการคืนอย่างน้อย 1 รายการ');
         return false;
     }
 
@@ -998,4 +1170,51 @@ $("#btn-submit-cancel").on("click", function() {
 });
 JS;
 $this->registerJs($js, static::POS_END);
+
+$alertPayload = null;
+if (!empty($flashReturnSuccess)) {
+    $alertPayload = [
+        'level' => 'success',
+        'title' => 'คืนสินค้าและปรับปรุงสต๊อกสำเร็จ',
+        'text' => $flashReturnSuccess,
+    ];
+} elseif (!empty($flashError)) {
+    $alertPayload = [
+        'level' => 'error',
+        'title' => 'เกิดข้อผิดพลาด',
+        'text' => $flashError,
+    ];
+} elseif (!empty($flashWarning)) {
+    $alertPayload = [
+        'level' => 'warning',
+        'title' => 'แจ้งเตือน',
+        'text' => strip_tags(str_replace(['<br>', '<br/>', '<br />'], "\n", $flashWarning)),
+    ];
+}
+
+if ($alertPayload !== null) {
+    $alertJson = json_encode($alertPayload, JSON_UNESCAPED_UNICODE);
+    $alertJs = <<<JS
+(function() {
+    var payload = $alertJson;
+    if (typeof Swal !== 'undefined' && typeof Swal.fire === 'function') {
+        var isV9Plus = Swal.version && parseInt(Swal.version.split('.')[0], 10) >= 9;
+        var opts = {
+            title: payload.title,
+            text: payload.text,
+            confirmButtonText: 'ตกลง'
+        };
+        if (isV9Plus) {
+            opts.icon = payload.level;
+        } else {
+            opts.type = payload.level;
+        }
+        Swal.fire(opts);
+    } else {
+        alert(payload.title + "\\n" + payload.text);
+    }
+})();
+JS;
+    $this->registerJs($alertJs, \yii\web\View::POS_READY);
+}
 ?>

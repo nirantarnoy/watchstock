@@ -32,12 +32,16 @@ use yii\web\Session;
     <!-- Main content -->
     <div class="content" style="padding: 15px;background-color: white">
         <div id="btn-show-alert"></div>
-        <?php $session = \Yii::$app->session;
-        if ($session->getFlash('msg')): ?>
-            <input type="hidden" class="alert-msg" value="<?= $session->getFlash('msg'); ?>">
+        <?php
+        $session = \Yii::$app->session;
+        $flashMsg = $session->getFlash('msg');
+        $flashMsgError = $session->getFlash('msg-error');
+        ?>
+        <?php if ($flashMsg): ?>
+            <input type="hidden" class="alert-msg" value="<?= \yii\helpers\Html::encode($flashMsg) ?>">
         <?php endif; ?>
-        <?php if ($session->getFlash('msg-error')): ?>
-            <input type="hidden" class="alert-msg-error" value="<?= $session->getFlash('msg-error'); ?>">
+        <?php if ($flashMsgError): ?>
+            <input type="hidden" class="alert-msg-error" value="<?= \yii\helpers\Html::encode($flashMsgError) ?>">
         <?php endif; ?>
         <form action="" id="form-delete" method="post"></form>
 

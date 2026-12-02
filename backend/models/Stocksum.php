@@ -80,20 +80,22 @@ class Stocksum extends \common\models\StockSum
 
     static function getResQty($product_id)
     {
-        // Total borrowed/sent
+        // Total borrowed/sent (NULL-safe)
         $borrow_qty = \common\models\JournalTransLine::find()
             ->joinWith('journalTrans')
             ->where(['journal_trans_line.product_id' => $product_id])
             ->andWhere(['in', 'journal_trans.trans_type_id', [5, 7]])
-            ->andWhere(['!=', 'journal_trans.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL])
+            ->andWhere(['or', ['journal_trans.status' => null], ['!=', 'journal_trans.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL]])
+            ->andWhere(['or', ['journal_trans_line.status' => null], ['!=', 'journal_trans_line.status', 300]])
             ->sum('journal_trans_line.qty');
             
-        // Total returned
+        // Total returned (NULL-safe)
         $return_qty = \common\models\JournalTransLine::find()
             ->joinWith('journalTrans')
             ->where(['journal_trans_line.product_id' => $product_id])
             ->andWhere(['in', 'journal_trans.trans_type_id', [6, 8]])
-            ->andWhere(['!=', 'journal_trans.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL])
+            ->andWhere(['or', ['journal_trans.status' => null], ['!=', 'journal_trans.status', \backend\models\JournalTrans::JOURNAL_TRANS_STATUS_CANCEL]])
+            ->andWhere(['or', ['journal_trans_line.status' => null], ['!=', 'journal_trans_line.status', 300]])
             ->sum('journal_trans_line.qty');
             
         $qty = ($borrow_qty ? $borrow_qty : 0) - ($return_qty ? $return_qty : 0);
