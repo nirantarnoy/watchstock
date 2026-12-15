@@ -116,7 +116,7 @@ $this->params['breadcrumbs'][] = $this->title;
                         $return_qty = 0;
                         if ($data->journaltransLine) {
                             foreach ($data->journaltransLine as $line) {
-                                if ($line->journalTrans && $line->journalTrans->status != 4) { // CANCEL status is 4
+                                if ($line->journalTrans && $line->journalTrans->status != 4 && (int)$line->status !== 300) { // CANCEL status is 4
                                     if (in_array($line->journalTrans->trans_type_id, [5, 7])) {
                                         $borrow_qty += $line->qty;
                                     }

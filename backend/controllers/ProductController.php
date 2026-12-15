@@ -1873,4 +1873,14 @@ class ProductController extends Controller
         ]);
     }
 
+    /**
+     * Directly adjust reserved/loan qty for a product (e.g. ?r=product/set-reserve&id=123&qty=0)
+     */
+    public function actionSetReserve($id, $qty = 0)
+    {
+        \Yii::$app->response->format = Response::FORMAT_JSON;
+        $userId = (!\Yii::$app->user->isGuest) ? (int)\Yii::$app->user->id : 0;
+        return \backend\models\Stocksum::setReserveQty((int)$id, (float)$qty, $userId);
+    }
+
 }
