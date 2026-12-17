@@ -211,6 +211,28 @@ $this->params['breadcrumbs'][] = $this->title;
                 }
             ],
             [
+                'label' => 'ต้นทุน',
+                'visible' => false,
+                'headerOptions' => ['style' => 'text-align:center'],
+                'contentOptions' => ['style' => 'text-align:center; vertical-align: middle;'],
+                'format' => 'raw',
+                'value' => function ($model) {
+                    $html = '';
+                    foreach ($model->journalTransLines as $line) {
+                        if (in_array((int)$model->trans_type_id, [1, 10, 9])) {
+                            $cost = (float)($line->cost_price > 0 ? $line->cost_price : $line->line_price);
+                        } else {
+                            $cost = (float)($line->line_price > 0 ? $line->line_price : $line->cost_price);
+                        }
+                        if ($cost <= 0 && $line->product) {
+                            $cost = (float)($line->product->cost_avg > 0 ? $line->product->cost_avg : $line->product->cost_price);
+                        }
+                        $html .= '<div style="height: 80px; display: flex; align-items: center; justify-content: center; margin-bottom: 5px;">' . number_format($cost, 2) . '</div>';
+                    }
+                    return $html;
+                }
+            ],
+            [
                 'label' => 'คงเหลือ',
                 'headerOptions' => ['style' => 'text-align:center'],
                 'contentOptions' => ['style' => 'text-align:center; vertical-align: middle;'],

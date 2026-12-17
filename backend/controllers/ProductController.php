@@ -1809,15 +1809,16 @@ class ProductController extends Controller
                         FROM journal_trans_line jl 
                         INNER JOIN journal_trans jt ON jl.journal_trans_id = jt.id 
                         WHERE jl.product_id = :product_id 
-                        AND jt.status != 300
-                        AND jt.status != 4 -- Cancelled
-                        ORDER BY jt.trans_date ASC, jt.id ASC";
+                        AND (jt.status IS NULL OR jt.status NOT IN (4, 300))
+                        AND (jl.status IS NULL OR jl.status != 300)
+                        AND jl.qty > 0
+                        AND jt.trans_type_id NOT IN (9, 12, 13, 14, 15, 16)
+                        ORDER BY jt.trans_date ASC, jt.id ASC, jl.id ASC";
                 
                 $transactions = \Yii::$app->db->createCommand($sql, [':product_id' => $product_id])->queryAll();
                 
                 foreach ($transactions as $trans) {
                     $qty = (float)$trans['qty'];
-                    $cost = (float)$trans['cost_price'];
                     $cost = (float)($trans['cost_price'] > 0 ? $trans['cost_price'] : ($trans['line_price'] ?? 0));
                     $stock_type = (int)$trans['stock_type_id'];
                     $trans_type = (int)$trans['trans_type_id'];
@@ -1881,6 +1882,30 @@ class ProductController extends Controller
         \Yii::$app->response->format = Response::FORMAT_JSON;
         $userId = (!\Yii::$app->user->isGuest) ? (int)\Yii::$app->user->id : 0;
         return \backend\models\Stocksum::setReserveQty((int)$id, (float)$qty, $userId);
+    }
+
+    /**
+     * Manually recalculate moving average cost for a product.
+     */
+    public function actionRecalculateCostAvg($id)
+    {
+        $model = $this->findModel($id);
+        $old_avg = (float)$model->cost_avg;
+        $new_avg = (float)\backend\models\Product::recalculateCostAvg($model->id);
+        $msg = "คำนวณต้นทุนเฉลี่ยสินค้า {$model->name} ใหม่เรียบร้อยแล้ว (เดิม: " . number_format($old_avg, 2) . " → ใหม่: " . number_format($new_avg, 2) . " บาท)";
+
+        if (\Yii::$app->request->isAjax) {
+            \Yii::$app->response->format = Response::FORMAT_JSON;
+            return [
+                'success' => true,
+                'old_avg' => $old_avg,
+                'new_avg' => $new_avg,
+                'message' => $msg,
+            ];
+        }
+
+        \Yii::$app->session->setFlash('success', $msg);
+        return $this->redirect(\Yii::$app->request->referrer ?: ['view', 'id' => $model->id]);
     }
 
 }

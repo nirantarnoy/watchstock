@@ -639,12 +639,19 @@ class JournaltransController extends Controller
 
                 $model = $this->findModel($id);
                 $lines = $model->journalTransLines;
-                if($lines){
-                    foreach($lines as $line){
+                $affected_product_ids = [];
+                if ($lines) {
+                    foreach ($lines as $line) {
+                        if ($line->product_id > 0) {
+                            $affected_product_ids[$line->product_id] = true;
+                        }
                         $this->updateCancelTrans($line->id);
                     }
                 }
                 $model->delete();
+                foreach (array_keys($affected_product_ids) as $pid) {
+                    \backend\models\Product::recalculateCostAvg($pid);
+                }
                 
                 $transaction->commit();
                 \Yii::$app->session->setFlash('success', 'ลบข้อมูลสำเร็จ');
@@ -1626,6 +1633,7 @@ class JournaltransController extends Controller
                                             $model_stock_trans->save(false);
                                         }
                                     $this->updateProductStock($value->product_id);
+                                    \backend\models\Product::recalculateCostAvg($value->product_id);
                                 }
                             }
                         }
@@ -1924,6 +1932,9 @@ class JournaltransController extends Controller
                         $model_line->status  = 300; // ยกเลิก ไม่ใช้งาน
                         $model_line->save(false);
                     }
+
+                    // Recalculate moving average cost after line quantity/status update
+                    \backend\models\Product::recalculateCostAvg($model_line->product_id);
 
 //                // ❗ โครงสร้างเดิมของคุณคือ *ลบบรรทัดเสมอ* ผมไม่แก้ให้ตามที่ขอ
 //                if ($res > 0) {

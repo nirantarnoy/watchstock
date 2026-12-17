@@ -24,6 +24,22 @@ $this->params['breadcrumbs'][] = $this->title;
         <i class="fa fa-spinner fa-spin fa-3x fa-fw"></i><br>กำลังโหลดข้อมูล...
     </div>
     <div class="product-index">
+        <?php
+        $flashSuccess = \Yii::$app->session->getFlash('success');
+        $flashError = \Yii::$app->session->getFlash('error');
+        ?>
+        <?php if (!empty($flashSuccess)): ?>
+            <div class="alert alert-success alert-dismissible fade show" role="alert">
+                <i class="fa fa-check-circle"></i> <?= Html::encode($flashSuccess) ?>
+                <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+        <?php endif; ?>
+        <?php if (!empty($flashError)): ?>
+            <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                <i class="fa fa-exclamation-circle"></i> <?= Html::encode($flashError) ?>
+                <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+        <?php endif; ?>
         <?php Pjax::begin(); ?>
 
 
@@ -215,7 +231,7 @@ $this->params['breadcrumbs'][] = $this->title;
                     'headerOptions' => ['style' => 'text-align:center;', 'class' => 'activity-view-link',],
                     'class' => 'yii\grid\ActionColumn',
                     'contentOptions' => ['style' => 'text-align: center'],
-                    'template' => '{view} {update}{delete}',
+                    'template' => '{view} {update} {recalc} {delete}',
                     'buttons' => [
                         'view' => function ($url, $data, $index) {
                             $options = [
@@ -242,6 +258,21 @@ $this->params['breadcrumbs'][] = $this->title;
                                 'data-pjax' => '0',
                                 // 'style'=>['float'=>'rigth'],
                             ]);
+                        },
+                        'recalc' => function ($url, $data, $index) {
+                            if (!\Yii::$app->user->can('ViewCostPrice')) {
+                                return '';
+                            }
+                            return Html::a(
+                                '<span class="fas fa-calculator btn btn-xs btn-outline-info"></span>',
+                                ['product/recalculate-cost-avg', 'id' => $data->id],
+                                [
+                                    'title' => 'คำนวณต้นทุนเฉลี่ยใหม่',
+                                    'aria-label' => 'คำนวณต้นทุนเฉลี่ยใหม่',
+                                    'data-confirm' => 'ต้องการคำนวณต้นทุนเฉลี่ยใหม่ของสินค้านี้ใช่หรือไม่?',
+                                    'data-pjax' => '0',
+                                ]
+                            );
                         },
                         'delete' => function ($url, $data, $index) {
                             $options = array_merge([

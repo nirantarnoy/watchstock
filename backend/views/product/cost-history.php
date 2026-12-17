@@ -13,6 +13,22 @@ $this->params['breadcrumbs'][] = ['label' => 'สินค้า', 'url' => ['in
 $this->params['breadcrumbs'][] = $this->title;
 ?>
 <div class="product-cost-history">
+    <?php
+    $flashSuccess = \Yii::$app->session->getFlash('success');
+    $flashError = \Yii::$app->session->getFlash('error');
+    ?>
+    <?php if (!empty($flashSuccess)): ?>
+        <div class="alert alert-success alert-dismissible fade show" role="alert">
+            <i class="fa fa-check-circle"></i> <?= Html::encode($flashSuccess) ?>
+            <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+        </div>
+    <?php endif; ?>
+    <?php if (!empty($flashError)): ?>
+        <div class="alert alert-danger alert-dismissible fade show" role="alert">
+            <i class="fa fa-exclamation-circle"></i> <?= Html::encode($flashError) ?>
+            <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+        </div>
+    <?php endif; ?>
 
     <div class="row">
         <div class="col-lg-12">
@@ -54,12 +70,17 @@ $this->params['breadcrumbs'][] = $this->title;
                                 <div>
                                     <h5>ข้อมูลสินค้า: <?= Html::encode($product->name) ?> - <?= Html::encode($product->description) ?></h5>
                                     <p class="mb-0">
-                                        <strong>ต้นทุนปัจจุบัน (ล่าสุด):</strong> <?= number_format($product->cost_price, 2) ?> บาท <br>
-                                        <strong>จำนวนคงเหลือ (Stock Qty):</strong> <?= number_format($product->stock_qty, 0) ?> 
+                                        <strong>ต้นทุนเฉลี่ยในระบบ (cost_avg):</strong> <?= number_format((float)$product->cost_avg, 2) ?> บาท <br>
+                                        <strong>ต้นทุนล่าสุด (cost_price):</strong> <?= number_format((float)$product->cost_price, 2) ?> บาท <br>
+                                        <strong>จำนวนคงเหลือ (Stock Qty):</strong> <?= number_format((float)$product->stock_qty, 0) ?> 
                                     </p>
                                 </div>
                                 <div>
-                                    <button type="button" id="toggle-out-btn" class="btn btn-outline-secondary" onclick="toggleOutRows()">
+                                    <?= Html::a('<i class="fa fa-sync-alt"></i> คำนวณต้นทุนเฉลี่ยใหม่', ['recalculate-cost-avg', 'id' => $product->id], [
+                                        'class' => 'btn btn-sm btn-warning mr-1',
+                                        'data' => ['confirm' => 'ต้องการคำนวณและบันทึกต้นทุนเฉลี่ยใหม่ของสินค้านี้ใช่หรือไม่?'],
+                                    ]) ?>
+                                    <button type="button" id="toggle-out-btn" class="btn btn-sm btn-outline-secondary" onclick="toggleOutRows()">
                                         <i class="fa fa-eye-slash"></i> ซ่อนรายการออก
                                     </button>
                                 </div>

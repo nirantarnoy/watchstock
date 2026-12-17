@@ -15,6 +15,22 @@ $this->params['breadcrumbs'][] = $this->title;
 \yii\web\YiiAsset::register($this);
 ?>
 <div class="product-view">
+    <?php
+    $flashSuccess = \Yii::$app->session->getFlash('success');
+    $flashError = \Yii::$app->session->getFlash('error');
+    ?>
+    <?php if (!empty($flashSuccess)): ?>
+        <div class="alert alert-success alert-dismissible fade show" role="alert">
+            <i class="fa fa-check-circle"></i> <?= Html::encode($flashSuccess) ?>
+            <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+        </div>
+    <?php endif; ?>
+    <?php if (!empty($flashError)): ?>
+        <div class="alert alert-danger alert-dismissible fade show" role="alert">
+            <i class="fa fa-exclamation-circle"></i> <?= Html::encode($flashError) ?>
+            <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+        </div>
+    <?php endif; ?>
 
     <p>
         <?= Html::a('Update', ['update', 'id' => $model->id], ['class' => 'btn btn-primary']) ?>
@@ -92,6 +108,23 @@ $this->params['breadcrumbs'][] = $this->title;
             'attribute' => 'cost_price',
             'value' => function ($model) {
                 return number_format($model->cost_price, 2);
+            }
+        ];
+        $attributes2[] = [
+            'attribute' => 'cost_avg',
+            'label' => 'ต้นทุนเฉลี่ย',
+            'format' => 'raw',
+            'value' => function ($model) {
+                $btnRecalc = Html::a('<i class="fa fa-sync-alt"></i> คำนวณใหม่', ['recalculate-cost-avg', 'id' => $model->id], [
+                    'class' => 'btn btn-xs btn-outline-info ml-2',
+                    'title' => 'คำนวณต้นทุนเฉลี่ยใหม่จากประวัติรายการ',
+                    'data' => ['confirm' => 'ต้องการคำนวณต้นทุนเฉลี่ยใหม่ของสินค้านี้ใช่หรือไม่?'],
+                ]);
+                $btnHistory = Html::a('<i class="fa fa-history"></i> ดูที่มา', ['cost-history', 'search' => $model->name], [
+                    'class' => 'btn btn-xs btn-outline-secondary ml-1',
+                    'title' => 'แสดงที่มาการคำนวณราคาเฉลี่ย',
+                ]);
+                return '<strong>' . number_format((float)$model->cost_avg, 2) . '</strong> ' . $btnRecalc . $btnHistory;
             }
         ];
     }

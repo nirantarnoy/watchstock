@@ -234,18 +234,20 @@ class Product extends \common\models\Product
     {
         if (!$product_id) return 0;
 
-        $model = Product::findOne($product_id);
+        $model = \common\models\Product::findOne($product_id);
         $current_cost = $model && $model->cost_price > 0 ? (float)$model->cost_price : 0;
         $current_qty = 0;
 
-        // Replay history chronologically for Moving Average
+        // Replay history chronologically for Moving Average (exclude cancelled/dropship/reversal docs)
         $sql = "SELECT jl.qty, jl.cost_price, jl.line_price, jt.stock_type_id, jt.trans_type_id
                 FROM journal_trans_line jl 
                 INNER JOIN journal_trans jt ON jl.journal_trans_id = jt.id 
                 WHERE jl.product_id = :product_id 
-                AND jt.status != 300
-                AND jt.status != 4 -- Cancelled
-                ORDER BY jt.trans_date ASC, jt.id ASC";
+                AND (jt.status IS NULL OR jt.status NOT IN (4, 300))
+                AND (jl.status IS NULL OR jl.status != 300)
+                AND jl.qty > 0
+                AND jt.trans_type_id NOT IN (9, 12, 13, 14, 15, 16)
+                ORDER BY jt.trans_date ASC, jt.id ASC, jl.id ASC";
         
         $transactions = Yii::$app->db->createCommand($sql, [':product_id' => $product_id])->queryAll();
         
@@ -275,15 +277,16 @@ class Product extends \common\models\Product
             }
         }
         
-        if ($current_cost > 0) {
-            $updateFields = ['cost_avg' => $current_cost];
+        $rounded_cost = $current_cost > 0 ? round($current_cost, 2) : 0;
+        if ($rounded_cost > 0) {
+            $updateFields = ['cost_avg' => $rounded_cost];
             if (!$model || (float)$model->cost_price <= 0) {
-                $updateFields['cost_price'] = $current_cost;
+                $updateFields['cost_price'] = $rounded_cost;
             }
-            Product::updateAll($updateFields, ['id' => $product_id]);
+            \common\models\Product::updateAll($updateFields, ['id' => $product_id]);
         }
         
-        return $current_cost;
+        return $rounded_cost;
     }
 
     public function getThumbnailUrl($maxWidth = 100, $maxHeight = 100)
